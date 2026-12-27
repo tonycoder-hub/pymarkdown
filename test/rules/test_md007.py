@@ -969,6 +969,186 @@ This is a test
 * Third
 """,
     ),
+    pluginRuleTest(
+        "nested_list_then_parent_paragraph_1796",
+        source_file_contents="""# Title
+
+- First
+    - Nested
+
+    More about first.
+""",
+        scan_expected_return_code=1,
+        scan_expected_output="{temp_source_path}:4:5: MD007: Unordered list indentation [Expected: 2, Actual=4] (ul-indent)",
+        fix_expected_file_contents="""# Title
+
+- First
+  - Nested
+
+  More about first.
+""",
+    ),
+    pluginRuleTest(
+        "three_level_nested_list_parent_continuations_1796",
+        disable_rules="md041",
+        source_file_contents="""- A
+    - B
+        - C
+
+          After C.
+
+        After B.
+
+    After A.
+""",
+        scan_expected_return_code=1,
+        scan_expected_output="""{temp_source_path}:2:5: MD007: Unordered list indentation [Expected: 2, Actual=4] (ul-indent)
+{temp_source_path}:3:9: MD007: Unordered list indentation [Expected: 4, Actual=8] (ul-indent)
+""",
+        fix_expected_file_contents="""- A
+  - B
+    - C
+
+      After C.
+
+    After B.
+
+  After A.
+""",
+    ),
+    pluginRuleTest(
+        "middle_level_over_indented_parent_continuation_1796",
+        disable_rules="md041",
+        source_file_contents="""- A
+    - B
+      - C
+
+    After B.
+""",
+        scan_expected_return_code=1,
+        scan_expected_output="""{temp_source_path}:2:5: MD007: Unordered list indentation [Expected: 2, Actual=4] (ul-indent)
+{temp_source_path}:3:7: MD007: Unordered list indentation [Expected: 4, Actual=6] (ul-indent)
+""",
+        fix_expected_file_contents="""- A
+  - B
+    - C
+
+  After B.
+""",
+    ),
+    pluginRuleTest(
+        "outer_item_over_indented_parent_continuation_1796",
+        disable_rules="md041",
+        source_file_contents="""  - First
+      - Nested
+
+      More about first.
+""",
+        scan_expected_return_code=1,
+        scan_expected_output="""{temp_source_path}:1:3: MD007: Unordered list indentation [Expected: 0, Actual=2] (ul-indent)
+{temp_source_path}:2:7: MD007: Unordered list indentation [Expected: 2, Actual=6] (ul-indent)
+""",
+        fix_expected_file_contents="""- First
+  - Nested
+
+  More about first.
+""",
+    ),
+    pluginRuleTest(
+        "four_level_nested_list_parent_continuations_1796",
+        disable_rules="md041",
+        source_file_contents="""- A
+    - B
+        - C
+            - D
+
+              After D.
+
+            After C.
+
+        After B.
+
+    After A.
+""",
+        scan_expected_return_code=1,
+        scan_expected_output="""{temp_source_path}:2:5: MD007: Unordered list indentation [Expected: 2, Actual=4] (ul-indent)
+{temp_source_path}:3:9: MD007: Unordered list indentation [Expected: 4, Actual=8] (ul-indent)
+{temp_source_path}:4:13: MD007: Unordered list indentation [Expected: 6, Actual=12] (ul-indent)
+""",
+        fix_expected_file_contents="""- A
+  - B
+    - C
+      - D
+
+        After D.
+
+      After C.
+
+    After B.
+
+  After A.
+""",
+    ),
+    pluginRuleTest(
+        "nested_list_then_parent_fenced_block_1796",
+        disable_rules="md040,md041",
+        source_file_contents="""- First
+    - Nested
+
+    ```
+    code
+    ```
+
+    More.
+""",
+        scan_expected_return_code=1,
+        scan_expected_output="{temp_source_path}:2:5: MD007: Unordered list indentation [Expected: 2, Actual=4] (ul-indent)",
+        fix_expected_file_contents="""- First
+  - Nested
+
+  ```
+  code
+  ```
+
+  More.
+""",
+    ),
+    pluginRuleTest(
+        "nested_list_then_parent_paragraph_in_block_quote_1796",
+        disable_rules="md041",
+        source_file_contents="""> - First
+>     - Nested
+>
+>     More about first.
+""",
+        scan_expected_return_code=1,
+        scan_expected_output="{temp_source_path}:2:7: MD007: Unordered list indentation [Expected: 2, Actual=4] (ul-indent)",
+        fix_expected_file_contents="""> - First
+>   - Nested
+>
+>   More about first.
+""",
+    ),
+    pluginRuleTest(
+        "nested_item_continuation_stays_with_nested_item_1796",
+        disable_rules="md041",
+        source_file_contents="""- First
+    - Nested
+
+      Nested continuation.
+
+    More about first.
+""",
+        scan_expected_return_code=1,
+        scan_expected_output="{temp_source_path}:2:5: MD007: Unordered list indentation [Expected: 2, Actual=4] (ul-indent)",
+        fix_expected_file_contents="""- First
+  - Nested
+
+    Nested continuation.
+
+  More about first.
+""",
+    ),
 ]
 
 

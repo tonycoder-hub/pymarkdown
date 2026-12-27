@@ -3,7 +3,7 @@ Module to implement a plugin that ensures that nested Unordered List Items
 start at predictable positions.
 """
 
-from typing import List, Tuple, cast
+from typing import List, Optional, Tuple, Union, cast
 
 from pymarkdown.general.parser_helper import ParserHelper
 from pymarkdown.plugin_manager.plugin_details import (
@@ -15,8 +15,17 @@ from pymarkdown.plugin_manager.plugin_scan_context import PluginScanContext
 from pymarkdown.plugin_manager.rule_plugin import RulePlugin
 from pymarkdown.plugins.utils.container_token_manager import ContainerTokenManager
 from pymarkdown.tokens.block_quote_markdown_token import BlockQuoteMarkdownToken
+from pymarkdown.tokens.fenced_code_block_markdown_token import (
+    FencedCodeBlockMarkdownToken,
+)
+from pymarkdown.tokens.html_block_markdown_token import HtmlBlockMarkdownToken
+from pymarkdown.tokens.indented_code_block_markdown_token import (
+    IndentedCodeBlockMarkdownToken,
+)
 from pymarkdown.tokens.list_start_markdown_token import ListStartMarkdownToken
-from pymarkdown.tokens.markdown_token import MarkdownToken
+from pymarkdown.tokens.markdown_token import EndMarkdownToken, MarkdownToken
+from pymarkdown.tokens.paragraph_markdown_token import ParagraphMarkdownToken
+from pymarkdown.tokens.text_markdown_token import TextMarkdownToken
 
 
 class RuleMd007(RulePlugin):
@@ -35,6 +44,8 @@ class RuleMd007(RulePlugin):
         self.__indent_basis = 0
         self.__start_indented = False
         self.__container_manager = ContainerTokenManager()
+        self.__list_shifts: List[List[Optional[int]]] = []
+        self.__applied_shift: Optional[int] = None
 
     def get_details(self) -> PluginDetailsV2:
         """
@@ -89,6 +100,8 @@ class RuleMd007(RulePlugin):
         Event that the a new file to be scanned is starting.
         """
         self.__container_manager.clear()
+        self.__list_shifts = []
+        self.__applied_shift = None
 
     def next_token(self, context: PluginScanContext, token: MarkdownToken) -> None:
         """
@@ -96,7 +109,10 @@ class RuleMd007(RulePlugin):
         """
         # print(f">>>{token}".replace(ParserHelper.newline_character, "\\n"))
         self.__container_manager.premanage_container_tokens(token)
+        self.__update_list_shifts_before(token)
+        self.__adjust_continuation(context, token)
 
+        self.__applied_shift = None
         if token.is_unordered_list_start or (
             token.is_new_list_item
             and self.__container_manager.container_token_stack[
@@ -104,6 +120,7 @@ class RuleMd007(RulePlugin):
             ].is_unordered_list_start
         ):
             self.__check(context, token)
+        self.__update_list_shifts_after(token)
 
         self.__container_manager.manage_container_tokens(
             token, use_new=True, use_new_two=True
@@ -189,6 +206,115 @@ class RuleMd007(RulePlugin):
                 stack_index -= 1
         return container_base_column, block_quote_base, list_depth
 
+    def __update_list_shifts_before(self, token: MarkdownToken) -> None:
+        if token.is_list_end and self.__list_shifts:
+            closed_shift = self.__list_shifts.pop()[0] or 0
+            if self.__list_shifts:
+                self.__list_shifts[-1][1] = closed_shift
+
+    def __update_list_shifts_after(self, token: MarkdownToken) -> None:
+        shift = self.__applied_shift or 0
+        if token.is_list_start:
+            self.__list_shifts.append([shift, None])
+        elif token.is_new_list_item and self.__list_shifts:
+            self.__list_shifts[-1][0] = shift
+            self.__list_shifts[-1][1] = None
+
+    def __required_continuation_shift(self) -> int:
+        if not self.__list_shifts:
+            return 0
+        shift, closed_child_shift = self.__list_shifts[-1]
+        if closed_child_shift is not None:
+            return closed_child_shift
+        return shift or 0
+
+    def __adjust_continuation(
+        self, context: PluginScanContext, token: MarkdownToken
+    ) -> None:
+        if not context.in_fix_mode:
+            return
+        if token.is_list_start or token.is_new_list_item or token.is_list_end:
+            return
+        required = self.__required_continuation_shift()
+        if required <= 0:
+            return
+        if token.is_block_quote_start:
+            block_quote_token = cast(BlockQuoteMarkdownToken, token)
+            bleading_spaces = block_quote_token.bleading_spaces
+            if bleading_spaces:
+                new_bleading = self.__remove_indent(bleading_spaces, required)
+                if new_bleading != bleading_spaces:
+                    self.register_fix_token_request(
+                        context,
+                        token,
+                        "next_token",
+                        "bleading_spaces",
+                        new_bleading,
+                    )
+            return
+        if not (
+            isinstance(
+                token,
+                (
+                    ParagraphMarkdownToken,
+                    FencedCodeBlockMarkdownToken,
+                    HtmlBlockMarkdownToken,
+                    IndentedCodeBlockMarkdownToken,
+                ),
+            )
+            or token.is_fenced_code_block_end
+            or (
+                isinstance(token, TextMarkdownToken)
+                and token.extracted_whitespace.startswith("")
+            )
+        ):
+            return
+        if token.is_fenced_code_block_end:
+            whitespace = cast(EndMarkdownToken, token).extracted_whitespace
+        else:
+            whitespace = cast(
+                Union[
+                    ParagraphMarkdownToken,
+                    FencedCodeBlockMarkdownToken,
+                    HtmlBlockMarkdownToken,
+                    IndentedCodeBlockMarkdownToken,
+                    TextMarkdownToken,
+                ],
+                token,
+            ).extracted_whitespace
+        if not whitespace:
+            return
+        new_whitespace = self.__remove_indent(whitespace, required)
+        if new_whitespace != whitespace:
+            self.register_fix_token_request(
+                context,
+                token,
+                "next_token",
+                "extracted_whitespace",
+                new_whitespace,
+            )
+
+    @staticmethod
+    def __remove_indent(ws: str, delta: int) -> str:
+        if ws.startswith(""):
+            parts = ws.split("")
+            if (
+                len(parts) >= 2
+                and len(parts[1]) >= delta
+                and not parts[1][:delta].strip(" ")
+            ):
+                parts[1] = parts[1][delta:]
+            return "".join(parts)
+        lines = ws.split(ParserHelper.newline_character)
+        new_lines = []
+        for line in lines:
+            if line and not line.strip(" "):
+                line = line[min(delta, len(line)) :]
+            elif len(line) >= delta and not line[:delta].strip(" "):
+                line = line[delta:]
+            new_lines.append(line)
+        return ParserHelper.newline_character.join(new_lines)
+
     def __check_apply_fix(
         self,
         context: PluginScanContext,
@@ -226,6 +352,7 @@ class RuleMd007(RulePlugin):
             "indent_level",
             list_token.indent_level - column_delta - follow_space_delta,
         )
+        self.__applied_shift = column_delta + follow_space_delta
         if not token.is_new_list_item:
             self.register_fix_token_request(
                 context,
@@ -239,6 +366,13 @@ class RuleMd007(RulePlugin):
                 total_delta = column_delta + follow_space_delta
                 for i in list_token.leading_spaces.split("\n"):
                     if len(i) >= list_token.indent_level:
+                        i = i[:-total_delta]
+                    elif (
+                        self.__list_shifts
+                        and i
+                        and not i.strip(" ")
+                        and len(i) >= total_delta
+                    ):
                         i = i[:-total_delta]
                     new_spaces.append(i)
                 self.register_fix_token_request(
