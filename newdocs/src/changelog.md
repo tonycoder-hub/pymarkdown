@@ -17,6 +17,9 @@
 <!-- pyml disable-next-line no-duplicate-heading-->
 ### Fixed
 
+- [Issue 1796](https://github.com/jackdewinter/pymarkdown/issues/1796)
+    - Fixed MD007 moving a nested list without moving the content that
+      follows it and belongs to the outer item.
 - [Issue 1781](https://github.com/jackdewinter/pymarkdown/issues/1781)
     - Fixed an assertion when a line containing a pipe is followed by a
       list or an indented continuation with the Markdown Tables extension enabled.
