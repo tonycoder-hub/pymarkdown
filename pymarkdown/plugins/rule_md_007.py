@@ -35,6 +35,8 @@ class RuleMd007(RulePlugin):
         self.__indent_basis = 0
         self.__start_indented = False
         self.__container_manager = ContainerTokenManager()
+        self.__pending_continuation_delta = 0
+        self.__fixed_list_depth = 0
 
     def get_details(self) -> PluginDetailsV2:
         """
@@ -89,6 +91,8 @@ class RuleMd007(RulePlugin):
         Event that the a new file to be scanned is starting.
         """
         self.__container_manager.clear()
+        self.__pending_continuation_delta = 0
+        self.__fixed_list_depth = 0
 
     def next_token(self, context: PluginScanContext, token: MarkdownToken) -> None:
         """
@@ -96,6 +100,7 @@ class RuleMd007(RulePlugin):
         """
         # print(f">>>{token}".replace(ParserHelper.newline_character, "\\n"))
         self.__container_manager.premanage_container_tokens(token)
+        self.__adjust_parent_continuation(context, token)
 
         if token.is_unordered_list_start or (
             token.is_new_list_item
@@ -189,6 +194,71 @@ class RuleMd007(RulePlugin):
                 stack_index -= 1
         return container_base_column, block_quote_base, list_depth
 
+
+    def __list_depth(self) -> int:
+        return sum(
+            1
+            for t in self.__container_manager.container_token_stack
+            if t.is_unordered_list_start or t.is_ordered_list_start
+        )
+
+    def __adjust_parent_continuation(
+        self, context: PluginScanContext, token: MarkdownToken
+    ) -> None:
+        if not self.__pending_continuation_delta or not context.in_fix_mode:
+            return
+        depth = self.__list_depth()
+        if token.is_end_token and (
+            token.is_unordered_list_end or token.is_ordered_list_end
+        ):
+            if depth - 1 < self.__fixed_list_depth:
+                self.__pending_continuation_delta = 0
+            return
+        if depth < self.__fixed_list_depth:
+            self.__pending_continuation_delta = 0
+            return
+        if depth > self.__fixed_list_depth:
+            return
+        if token.is_blank_line or token.is_new_list_item or token.is_list_start:
+            return
+        if token.is_block_quote_start:
+            bleading_spaces = token.bleading_spaces
+            if bleading_spaces:
+                new_bleading = self.__remove_indent(
+                    bleading_spaces, self.__pending_continuation_delta
+                )
+                if new_bleading != bleading_spaces:
+                    self.register_fix_token_request(
+                        context,
+                        token,
+                        "next_token",
+                        "bleading_spaces",
+                        new_bleading,
+                    )
+            return
+        ws = getattr(token, "extracted_whitespace", None)
+        if isinstance(ws, str) and ws:
+            new_ws = self.__remove_indent(ws, self.__pending_continuation_delta)
+            if new_ws != ws:
+                self.register_fix_token_request(
+                    context, token, "next_token", "extracted_whitespace", new_ws
+                )
+
+    @staticmethod
+    def __remove_indent(ws: str, delta: int) -> str:
+        if ws.startswith("\x07"):
+            parts = ws.split("\x07")
+            if len(parts) >= 2 and len(parts[1]) >= delta and not parts[1].strip():
+                parts[1] = parts[1][delta:]
+            return "\x07".join(parts)
+        lines = ws.split("\n")
+        new_lines = []
+        for line in lines:
+            if len(line) >= delta and not line[:delta].strip(" "):
+                line = line[delta:]
+            new_lines.append(line)
+        return "\n".join(new_lines)
+
     def __check_apply_fix(
         self,
         context: PluginScanContext,
@@ -226,6 +296,11 @@ class RuleMd007(RulePlugin):
             "indent_level",
             list_token.indent_level - column_delta - follow_space_delta,
         )
+        depth = self.__list_depth()
+        if depth >= 1 and not token.is_new_list_item:
+            self.__pending_continuation_delta = column_delta + follow_space_delta
+            self.__fixed_list_depth = depth
+
         if not token.is_new_list_item:
             self.register_fix_token_request(
                 context,
@@ -239,6 +314,13 @@ class RuleMd007(RulePlugin):
                 total_delta = column_delta + follow_space_delta
                 for i in list_token.leading_spaces.split("\n"):
                     if len(i) >= list_token.indent_level:
+                        i = i[:-total_delta]
+                    elif (
+                        self.__list_depth() >= 1
+                        and i
+                        and not i.strip(" ")
+                        and len(i) >= total_delta
+                    ):
                         i = i[:-total_delta]
                     new_spaces.append(i)
                 self.register_fix_token_request(
